@@ -51,6 +51,26 @@ test("bug vocabulary contributes to keyword_presence without forcing negative se
   assert.equal(impact, neutralBaseline)
 })
 
+test("calculateImpactScore stays in [1,10] for downvoted and zero-engagement posts", () => {
+  // StackOverflow allows negative scores. Pre-fix, upvotes=-3 made the
+  // log10 argument negative → NaN → JSON null → impact_scores NOT NULL
+  // violation on every such scrape (recurring in prod since 2026-04-29).
+  const downvoted = calculateImpactScore(-3, 0, "neutral", "stackoverflow")
+  assert.ok(Number.isInteger(downvoted), "score must be an integer, not NaN")
+  assert.ok(downvoted >= 1 && downvoted <= 10)
+
+  const zeroEngagement = calculateImpactScore(0, 0, "neutral")
+  assert.ok(zeroEngagement >= 1 && zeroEngagement <= 10)
+
+  const negativeBoth = calculateImpactScore(-10, -2, "negative", "reddit")
+  assert.ok(Number.isInteger(negativeBoth))
+  assert.ok(negativeBoth >= 1 && negativeBoth <= 10)
+
+  // High engagement still caps at 10.
+  const viral = calculateImpactScore(100000, 5000, "negative", "github")
+  assert.equal(viral, 10)
+})
+
 test("neutral feature requests remain neutral", () => {
   const text = "Feature request: please add workspace-level defaults for codex cli."
   const result = analyzeSentiment(text)

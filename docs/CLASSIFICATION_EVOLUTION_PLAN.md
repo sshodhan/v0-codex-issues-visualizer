@@ -625,16 +625,20 @@ Ensure each new signal and metric is visible in existing admin surfaces and that
 
 ### Existing admin screens (from current UI)
 
-Current admin tabs/surfaces that this plan must map to:
+Current admin tabs/surfaces that this plan must map to (visible labels
+renamed to Stage nomenclature in 2026-07; URL `?tab=` values unchanged —
+legacy label in parentheses):
 
-- `Layer 0 Backfill`
-- `Layer C Backfill`
-- `Layer A Clustering`
-- `Cross-layer Trace`
-- `Stage 5: Topic Review`
-- `Schema / Contracts`
-- `Layer A Labels`
-- `Family Classification`
+- `Pipeline Health` (new overview/true-up tab, `?tab=overview`)
+- `Stage 1 · Derivations` (was `Layer 0 Backfill`, `?tab=backfill`)
+- `Stage 2 · Embeddings & Quality` (was `Layer A Quality`, `?tab=cluster-quality`)
+- `Stage 3 · Clustering` (was `Layer A Clustering`, `?tab=clustering`)
+- `Stage 4a · Classification` (was `Layer C Backfill`, `?tab=classify-backfill`)
+- `Stage 4b · Families` (was `Family Classification`, `?tab=family-classification`)
+- `Stage 4c · Labels` (was `Layer A Labels`, `?tab=cluster-labels`)
+- `Stage 5 · Topic Review` (`?tab=topic-review`)
+- `Cross-stage Trace` (was `Cross-layer Trace`, `?tab=trace`)
+- `Schema / Contracts` (`?tab=schema`)
 
 Implementation rule: every new field/metric/log in Phases 1–8 must declare **which tab displays it** and **which API payload carries it** before rollout gate approval.
 
@@ -642,7 +646,7 @@ Implementation rule: every new field/metric/log in Phases 1–8 must declare **w
   - show embedding algorithm version used
   - show classification-aware embedding coverage stats (when run)
   - show dry-run comparison summaries
-- **Layer A Labels admin tab**:
+- **Stage 4c · Labels admin tab** (was Layer A Labels):
   - display label source/fallback rung and label confidence
   - show whether cluster label changed across algorithm versions
 - **Family classification admin panel** (`components/admin/family-classification-panel.tsx` + APIs):
@@ -687,12 +691,12 @@ Trace constraints:
 
 ### Admin mapping checklist (required before default switch)
 
-- Phase 1/2 embedding input + coverage: visible in `Layer A Clustering` and per-observation `Cross-layer Trace` Embedding card.
-- Phase 3 coherence metrics: visible in `Layer A Clustering` quality panel and drill-through links to `Family Classification`.
-- Phase 4 embedding version rollout: version and model visible in Embedding card + cluster rebuild summaries.
-- Phase 5/6 dry-run comparisons: visible in `Layer A Clustering` as non-mutating diff output with risky merge samples.
-- Phase 7 validator fields: visible in `Family Classification` and reflected in trace panel as Stage 4b output.
-- Phase 8 reviewer feedback: visible in `Family Classification` + trace timeline with append-only ordering.
+- Phase 1/2 embedding input + coverage: visible in `Stage 3 · Clustering` and per-observation `Cross-stage Trace` Embedding card.
+- Phase 3 coherence metrics: visible in the `Stage 2 · Embeddings & Quality` panel and drill-through links to `Stage 4b · Families`.
+- Phase 4 embedding version rollout: version and model visible in Embedding card + cluster rebuild summaries; per-stage coverage on `Pipeline Health`.
+- Phase 5/6 dry-run comparisons: visible in `Stage 3 · Clustering` as non-mutating diff output with risky merge samples.
+- Phase 7 validator fields: visible in `Stage 4b · Families` and reflected in trace panel as Stage 4b output.
+- Phase 8 reviewer feedback: visible in `Stage 4b · Families` + trace timeline with append-only ordering.
 - Layer ownership badges visible in trace (`Stage 3 writes membership`, `Layer B read-time only`).
 
 ### Exit criteria

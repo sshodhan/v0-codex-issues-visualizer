@@ -1040,7 +1040,7 @@ function PipelineStatusPanel({
               href="/admin?tab=clustering"
               className="inline-flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm hover:bg-muted"
             >
-              Rebuild Layer A clustering
+              Rebuild clustering
               <ArrowRight className="h-4 w-4" />
             </a>
           )}
@@ -1211,7 +1211,7 @@ function LayerExplainerPanel() {
           icon={<Layers3 className="h-4 w-4 text-primary" />}
           title="Semantic cluster"
           body="Embedding-based grouping of observations that share a root cause across categories. Sourced from /api/clusters and visible the moment ingest assigns a cluster_id — independent of whether classification has run yet."
-          adminLink={{ href: "/admin?tab=clustering", label: "Layer A Clustering" }}
+          adminLink={{ href: "/admin?tab=clustering", label: "Stage 3 · Clustering" }}
         />
         <LayerExplainerRow
           letter="B"
@@ -1401,7 +1401,7 @@ function PerRecordPrereqHints({ record }: { record: ClassificationRecord }) {
           No semantic cluster attached — embedding may be missing or below the similarity
           threshold.{" "}
           <a href="/admin?tab=clustering" className="font-medium text-primary hover:underline">
-            Open Layer A Clustering →
+            Open Stage 3 · Clustering →
           </a>
         </>
       ),

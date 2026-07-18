@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from "next/server"
 import { createClient } from "@/lib/supabase/server"
 import { logServerError } from "@/lib/error-tracking/server-logger"
 import { buildPipelineStateSummary, type PipelineStateSummary } from "@/lib/classification/pipeline-state"
-import { MIN_IMPACT_SCORE } from "@/lib/classification/run-backfill-constants"
+import {
+  MIN_IMPACT_SCORE,
+  applyImpactThreshold,
+} from "@/lib/classification/run-backfill-constants"
 
 // Aggregates over classifications joined with their latest review (effective
 // state). Traceability coverage is derived from the presence of
@@ -97,8 +100,10 @@ async function computePrerequisites(
       // Mirrors run-backfill.ts's candidate query: unclassified canonical
       // observations at or above MIN_IMPACT_SCORE. When this is 0 but
       // total pending > 0, the banner needs to say "all below threshold"
-      // and suppress the Run CTA.
-      obsBase().is("llm_classified_at", null).gte("impact_score", MIN_IMPACT_SCORE),
+      // and suppress the Run CTA. Shares applyImpactThreshold with the
+      // backfill orchestrator so the banner count and the backfill's
+      // candidate set can never drift (incl. its NULL-impact semantics).
+      applyImpactThreshold(obsBase().is("llm_classified_at", null), MIN_IMPACT_SCORE),
       supabase
         .from("scrape_logs")
         .select("started_at, completed_at, status")

@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server"
 import { runScraper } from "@/lib/scrapers"
 
-export const maxDuration = 60
+// 300s to match /api/cron/scrape — even a single source's run includes
+// classification, clustering, and the MV refresh.
+export const maxDuration = 300
 
 const ALLOWED_SOURCES = new Set([
   "reddit",

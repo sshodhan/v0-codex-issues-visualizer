@@ -80,7 +80,9 @@
 --   No data migration required — the v3 row simply becomes current.
 --   To trigger v3 embeddings + re-clustering for the existing
 --   corpus, push 4a coverage to >= 80% first, then open
---   /admin -> Layer A Clustering, select Semantic mode, tick
+--   /admin -> "Stage 3 · Clustering" (tab formerly labeled
+--   "Layer A Clustering"; URL value ?tab=clustering unchanged),
+--   select Semantic mode, tick
 --   "Re-detach first", click Rebuild. Each observation will be
 --   re-embedded under v3 (new row in observation_embeddings; old
 --   v1 / v2 rows preserved), then re-clustered against the new

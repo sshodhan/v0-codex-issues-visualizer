@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server"
 import { runAllScrapers } from "@/lib/scrapers"
 
-export const maxDuration = 60
+// 300s (Pro-plan ceiling, same as the admin backfill routes). At 60s the
+// full run — scrape + classification queue + semantic clustering + MV
+// refresh — timed out on every cron tick, so clustering and the MV
+// refresh never ran and new observations stayed invisible to the
+// dashboard (is_canonical never set, mv_observation_current stale).
+export const maxDuration = 300
 
 // This route is called by Vercel Cron.
 //

@@ -87,11 +87,14 @@ export async function buildV3InputFromObservation(
   const [topicRes, fpRes, clsRes, reviewRes] = await Promise.all([
     // Topic: category_assignments -> categories.slug. Same lookup
     // pattern as the cluster route + the Phase 2 admin route.
+    // Ordered by computed_at — the only timestamp on the table
+    // (scripts/007 §category_assignments); `assigned_at` does not exist
+    // and ordering on it made this lookup fail (42703) on every row.
     supabase
       .from("category_assignments")
       .select("category_id, categories!inner(slug)")
       .eq("observation_id", obsId)
-      .order("assigned_at", { ascending: false })
+      .order("computed_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
 
@@ -108,11 +111,14 @@ export async function buildV3InputFromObservation(
     // Latest classification: ordered by created_at desc, take the
     // first row. classifications.confidence is numeric(3,2); the v3
     // helper's bucketConfidence handles both number and JSON-string
-    // shapes, so we just pass it through.
+    // shapes, so we just pass it through. There is no primary_tag
+    // column — the MV's llm_primary_tag is derived as tags[1] (SQL
+    // 1-indexed = first element); selecting it made this lookup fail
+    // (42703) on every row, so we derive it from tags below instead.
     supabase
       .from("classifications")
       .select(
-        "category, subcategory, primary_tag, severity, confidence, reproducibility, impact, tags, created_at",
+        "category, subcategory, severity, confidence, reproducibility, impact, tags, created_at",
       )
       .eq("observation_id", obsId)
       .order("created_at", { ascending: false })
@@ -194,7 +200,7 @@ export async function buildV3InputFromObservation(
     repro_markers: fpRes.data?.repro_markers ?? null,
     llm_category: clsRes.data?.category ?? null,
     llm_subcategory: clsRes.data?.subcategory ?? null,
-    llm_primary_tag: clsRes.data?.primary_tag ?? null,
+    llm_primary_tag: Array.isArray(clsRes.data?.tags) ? clsRes.data.tags[0] ?? null : null,
     llm_severity: clsRes.data?.severity ?? null,
     llm_reproducibility: clsRes.data?.reproducibility ?? null,
     llm_impact: clsRes.data?.impact ?? null,

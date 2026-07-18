@@ -54,8 +54,15 @@ import { ClusterLabelBackfillPanel } from "@/components/admin/label-backfill-run
 import { ClusterQualityBaselinePanel } from "@/components/admin/cluster-quality-baseline-panel"
 import { V3EmbeddingBackfillPanel } from "@/components/admin/v3-embedding-backfill-panel"
 import { FamilyClassificationPanel } from "@/components/admin/family-classification-panel"
+import { PipelineHealthPanel } from "@/components/admin/pipeline-health-panel"
 import { TopicReviewPanel } from "@/components/admin/topic-review-panel"
 import { WhatToKnowCard } from "@/components/admin/what-to-know-card"
+import {
+  authHeaders,
+  explainAdminFailure,
+  makeAdminHttpError,
+  shouldLogAdminClientError,
+} from "@/components/admin/admin-fetch"
 import { logClientError, logClientEvent } from "@/lib/error-tracking/client-logger"
 import type {
   CheckResult,
@@ -321,7 +328,13 @@ interface ProcessingEventItem {
   created_at: string
 }
 
-const ADMIN_TAB_VALUES = ["backfill", "classify-backfill", "clustering", "trace", "topic-review", "schema", "cluster-labels", "family-classification"] as const
+// Tab VALUES are stable URL contract — deep links like
+// `/admin?tab=classify-backfill` live in lib/classification/prerequisites.ts,
+// pipeline-freshness CTAs, and docs. Only LABELS carry the Stage
+// nomenclature. "cluster-quality" was missing from this list even though
+// its trigger existed, silently breaking its deep link (fell back to the
+// default tab) — keep every trigger value present here.
+const ADMIN_TAB_VALUES = ["overview", "backfill", "classify-backfill", "clustering", "cluster-quality", "trace", "topic-review", "schema", "cluster-labels", "family-classification"] as const
 type AdminTab = (typeof ADMIN_TAB_VALUES)[number]
 
 // `useSearchParams()` bails out of static prerender in Next.js 15 and
@@ -331,7 +344,7 @@ type AdminTab = (typeof ADMIN_TAB_VALUES)[number]
 // blank during the client-hydration round-trip.
 export default function AdminPage() {
   return (
-    <Suspense fallback={<AdminPageContent initialTab="backfill" />}>
+    <Suspense fallback={<AdminPageContent initialTab="overview" />}>
       <AdminPageWithTab />
     </Suspense>
   )
@@ -347,7 +360,7 @@ function AdminPageWithTab() {
     const raw = searchParams?.get("tab")
     return (ADMIN_TAB_VALUES as readonly string[]).includes(raw ?? "")
       ? (raw as AdminTab)
-      : "backfill"
+      : "overview"
   }, [searchParams])
 
   return <AdminPageContent initialTab={initialTab} />
@@ -419,15 +432,17 @@ function AdminPageContent({ initialTab }: { initialTab: AdminTab }) {
                   <strong>Stage 1 — Regex + deterministic signals.</strong>{" "}
                   Per-observation regex/lexicon: Topic/category, sentiment,
                   impact, competitor mentions. Explainable, append-only.
-                  Admin tab: <em>Layer 0 Backfill</em>.
+                  Admin tab: <em>Stage 1 · Derivations</em> (formerly
+                  Layer 0 Backfill).
                 </li>
                 <li>
                   <strong>Stage 2 — Embeddings.</strong> Vector
                   representation per observation
                   (<code className="rounded bg-muted px-1 py-0.5 text-xs">text-embedding-3-small</code>),
                   cached per row. Stage 3 fails or degrades when Stage 2
-                  is missing or stale. No standalone admin tab — exercised
-                  via Stage 3.
+                  is missing or stale. Admin tab:{" "}
+                  <em>Stage 2 · Embeddings &amp; Quality</em> (v3 backfill +
+                  quality baseline; formerly Layer A Quality).
                 </li>
                 <li>
                   <strong>Stage 3 — Clustering.</strong> Groups
@@ -437,7 +452,8 @@ function AdminPageContent({ initialTab }: { initialTab: AdminTab }) {
                   (similarity threshold {`>=`} 0.86, min size 2).
                   Append-only{" "}
                   <code className="rounded bg-muted px-1 py-0.5 text-xs">cluster_members</code>.
-                  Admin tab: <em>Layer A Clustering</em>.
+                  Admin tab: <em>Stage 3 · Clustering</em> (formerly
+                  Layer A Clustering).
                 </li>
                 <li>
                   <strong>Stage 4 — LLM classification + family naming
@@ -447,7 +463,8 @@ function AdminPageContent({ initialTab }: { initialTab: AdminTab }) {
                     <li>
                       Per-observation structured classification (category,
                       subcategory, severity, mechanism) via gpt-5-mini.
-                      Admin tab: <em>Layer C Backfill</em>.
+                      Admin tab: <em>Stage 4a · Classification</em>{" "}
+                      (formerly Layer C Backfill).
                     </li>
                     <li>
                       Cluster-level family naming + interpretation
@@ -456,13 +473,12 @@ function AdminPageContent({ initialTab }: { initialTab: AdminTab }) {
                       <code className="rounded bg-muted px-1 py-0.5 text-xs">family_summary</code>,
                       review safety). Heuristic-authoritative; LLM
                       enriches but cannot override. Admin tab:{" "}
-                      <em>Family Classification</em>.
+                      <em>Stage 4b · Families</em>.
                     </li>
                     <li>
                       Deterministic label fallback when the LLM is weak
-                      or unavailable. Admin tab: <em>Layer A Labels</em>{" "}
-                      (the tab name keeps the legacy letter — the operation
-                      is the Stage 4 fallback path).
+                      or unavailable. Admin tab: <em>Stage 4c · Labels</em>{" "}
+                      (formerly Layer A Labels).
                     </li>
                   </ul>
                 </li>
@@ -474,20 +490,19 @@ function AdminPageContent({ initialTab }: { initialTab: AdminTab }) {
                   surface for Stage 4 LLM output, plus the new{" "}
                   <code className="rounded bg-muted px-1 py-0.5 text-xs">topic_review_events</code>{" "}
                   surface for Stage 1 Topic decisions (admin tab:{" "}
-                  <em>Stage 5: Topic Review</em>). Stage 5 is the
+                  <em>Stage 5 · Topic Review</em>). Stage 5 is the
                   canonical learning signal back into Stages 1–4:
                   structured error reasons inform regex tuning, threshold
                   sweeps, prompt edits, and family taxonomy revisions.
                 </li>
               </ul>
               <p className="text-xs text-muted-foreground">
-                <strong>Legacy vocabulary still in use</strong> — the
-                admin tab labels
-                (<em>Layer 0 Backfill</em> /{" "}
-                <em>Layer A Clustering</em> /{" "}
-                <em>Layer A Labels</em> /{" "}
-                <em>Layer C Backfill</em>) and the dashboard&apos;s
-                three-axis filter explainer
+                <strong>Legacy vocabulary still in use</strong> — the tab
+                URL values (<code className="rounded bg-muted px-1 py-0.5">?tab=backfill</code>,{" "}
+                <code className="rounded bg-muted px-1 py-0.5">?tab=classify-backfill</code>, …)
+                keep their original names for deep-link compatibility even
+                though the visible labels now use the Stage nomenclature,
+                and the dashboard&apos;s three-axis filter explainer
                 (<strong>Layer A</strong> = semantic cluster filter,{" "}
                 <strong>Layer B</strong> = Triage group on{" "}
                 <code className="rounded bg-muted px-1 py-0.5">(category, subcategory)</code>{" "}
@@ -507,34 +522,42 @@ function AdminPageContent({ initialTab }: { initialTab: AdminTab }) {
           pipelineFit={
             <ul className="list-disc space-y-1 pl-5">
               <li>
-                <strong>Layer 0 Backfill</strong> → <strong>Stage 1</strong>:
-                regex + deterministic signals (sentiment, Topic, impact,
-                competitor mention).
+                <strong>Pipeline Health</strong> → coverage per stage,
+                failure feed, and the true-up rail. Start here.
               </li>
               <li>
-                <strong>Layer A Clustering</strong> →{" "}
-                <strong>Stages 2–3</strong>: embeddings (text-embedding-3-small,
-                cached) and clustering (semantic membership, similarity
-                threshold {`>=`} 0.86).
+                <strong>Stage 1 · Derivations</strong> (formerly Layer 0
+                Backfill): regex + deterministic signals (sentiment, Topic,
+                impact, competitor mention).
               </li>
               <li>
-                <strong>Layer C Backfill</strong> → <strong>Stage 4</strong>:
-                per-observation LLM classification (gpt-5-mini).
+                <strong>Stage 2 · Embeddings &amp; Quality</strong>{" "}
+                (formerly Layer A Quality): v3 embedding backfill +
+                clustering-quality baseline.
               </li>
               <li>
-                <strong>Family Classification</strong> →{" "}
-                <strong>Stage 4</strong>: cluster-level family naming +
-                interpretation with deterministic fallback.
+                <strong>Stage 3 · Clustering</strong> (formerly Layer A
+                Clustering): semantic membership rebuild (similarity
+                threshold {`>=`} 0.86); also exercises Stage 2 embeddings
+                on cache miss.
               </li>
               <li>
-                <strong>Layer A Labels</strong> → <strong>Stage 4</strong>:
-                deterministic label fallback for clusters where the LLM
-                labeller was weak or unavailable.
+                <strong>Stage 4a · Classification</strong> (formerly
+                Layer C Backfill): per-observation LLM classification
+                (gpt-5-mini).
               </li>
               <li>
-                <strong>Stage 5: Topic Review</strong> →{" "}
-                <strong>Stage 5</strong>: structured reviewer feedback on
-                Stage 1 Topic decisions (append-only{" "}
+                <strong>Stage 4b · Families</strong>: cluster-level family
+                naming + interpretation with deterministic fallback.
+              </li>
+              <li>
+                <strong>Stage 4c · Labels</strong> (formerly Layer A
+                Labels): deterministic label fallback for clusters where
+                the LLM labeller was weak or unavailable.
+              </li>
+              <li>
+                <strong>Stage 5 · Topic Review</strong>: structured
+                reviewer feedback on Stage 1 Topic decisions (append-only{" "}
                 <code className="rounded bg-muted px-1 py-0.5 text-xs">topic_review_events</code>),
                 with optional manual topic overrides on{" "}
                 <code className="rounded bg-muted px-1 py-0.5 text-xs">category_assignments</code>.
@@ -543,7 +566,7 @@ function AdminPageContent({ initialTab }: { initialTab: AdminTab }) {
                 for Stage 4 LLM output.
               </li>
               <li>
-                <strong>Cross-layer Trace</strong> → diagnostic walk
+                <strong>Cross-stage Trace</strong> → diagnostic walk
                 through every stage for a single observation: raw evidence
                 → Stage 1 signals → Stage 2 embedding → Stage 3 cluster
                 membership → Stage 4 classification + family → Stage 5
@@ -570,28 +593,81 @@ function AdminPageContent({ initialTab }: { initialTab: AdminTab }) {
           }
           howToRun={
             <p>
-              Pick the tab matching the stage you suspect. Start with{" "}
-              <strong>Cross-layer Trace</strong> if you don&apos;t know
-              which stage is responsible — it walks one observation through
+              Start with <strong>Pipeline Health</strong> to see which
+              stage is behind, then open that stage&apos;s tab for full
+              controls. Use <strong>Cross-stage Trace</strong> when a
+              single observation looks wrong — it walks the row through
               every stage and usually identifies the source of the problem.
             </p>
           }
         />
         <Tabs defaultValue={initialTab} className="space-y-4">
+          {/* Labels use the docs' Stage nomenclature in pipeline order;
+              values are the stable URL contract (see ADMIN_TAB_VALUES). */}
           <TabsList>
-            <TabsTrigger value="backfill">Layer 0 Backfill</TabsTrigger>
-            <TabsTrigger value="classify-backfill">Layer C Backfill</TabsTrigger>
-            <TabsTrigger value="clustering">Layer A Clustering</TabsTrigger>
-            <TabsTrigger value="cluster-quality">Layer A Quality</TabsTrigger>
-            <TabsTrigger value="trace">Cross-layer Trace</TabsTrigger>
-            <TabsTrigger value="topic-review">Stage 5: Topic Review</TabsTrigger>
+            <TabsTrigger value="overview">Pipeline Health</TabsTrigger>
+            <TabsTrigger value="backfill">Stage 1 · Derivations</TabsTrigger>
+            <TabsTrigger value="cluster-quality">Stage 2 · Embeddings & Quality</TabsTrigger>
+            <TabsTrigger value="clustering">Stage 3 · Clustering</TabsTrigger>
+            <TabsTrigger value="classify-backfill">Stage 4a · Classification</TabsTrigger>
+            <TabsTrigger value="family-classification">Stage 4b · Families</TabsTrigger>
+            <TabsTrigger value="cluster-labels">Stage 4c · Labels</TabsTrigger>
+            <TabsTrigger value="topic-review">Stage 5 · Topic Review</TabsTrigger>
+            <TabsTrigger value="trace">Cross-stage Trace</TabsTrigger>
             <TabsTrigger value="schema">Schema / Contracts</TabsTrigger>
-            <TabsTrigger value="cluster-labels">Layer A Labels</TabsTrigger>
-            <TabsTrigger value="family-classification">Family Classification</TabsTrigger>
           </TabsList>
+          <TabsContent value="overview" className="space-y-4">
+            <WhatToKnowCard
+              title="Pipeline Health — coverage, failures, true-up"
+              summary="One screen answering: which stage is behind, what failed recently, and what to run (in what order) to true up the data."
+              purpose={
+                <p>
+                  Aggregates per-stage coverage at current algorithm versions,
+                  the processing-event failure feed, scrape/backfill recency,
+                  MV freshness, and schema drift — the signals that previously
+                  required reading Vercel logs during an incident. The
+                  true-up rail runs the stages in dependency order (Stage 1
+                  derivations → 4a classification → v3 embeddings → cluster
+                  rebuild → families → MV refresh).
+                </p>
+              }
+              pipelineFit={
+                <p>
+                  Cross-stage observability surface — reads every stage&apos;s
+                  output tables plus{" "}
+                  <code className="rounded bg-muted px-1 py-0.5 text-xs">processing_events</code>,{" "}
+                  <code className="rounded bg-muted px-1 py-0.5 text-xs">scrape_logs</code>, and the
+                  schema snapshot; writes nothing itself. The rail buttons
+                  delegate to the same per-stage routes as the tabs.
+                </p>
+              }
+              whenToRun={
+                <p>
+                  Start here after any algorithm-version bump, incident, or
+                  whenever the dashboard looks stale/empty. Green coverage
+                  bars + fresh MVs means the dashboard reflects reality.
+                </p>
+              }
+              impact={
+                <p>
+                  The health report itself is <strong>read-only</strong>. The
+                  true-up rail buttons write exactly what the corresponding
+                  per-stage tabs write — same routes, conservative batch sizes.
+                </p>
+              }
+              howToRun={
+                <ol className="list-decimal pl-5">
+                  <li>Read the coverage grid top-to-bottom; find the first stage with a gap.</li>
+                  <li>Run that step (and everything after it) from the true-up rail.</li>
+                  <li>Finish with <strong>Refresh materialized views</strong> so the dashboard picks it up.</li>
+                </ol>
+              }
+            />
+            <PipelineHealthPanel secret={secret} />
+          </TabsContent>
           <TabsContent value="backfill" className="space-y-4">
             <WhatToKnowCard
-              title="Layer 0 Backfill — Deterministic Derivations"
+              title="Stage 1 · Derivations — Deterministic Backfill"
               summary="Stage 1: re-run the deterministic enrichment pass (sentiment, category, impact, competitor mentions) under the current algorithm versions. Append-only, idempotent."
               purpose={
                 <p>
@@ -706,7 +782,7 @@ function AdminPageContent({ initialTab }: { initialTab: AdminTab }) {
           </TabsContent>
           <TabsContent value="classify-backfill" className="space-y-4">
             <WhatToKnowCard
-              title="Layer C Backfill — LLM Classifier"
+              title="Stage 4a · Classification — LLM Classifier Backfill"
               summary="Stage 4 (per-observation classification): manual catch-up for the gpt-5-mini classifier (category, subcategory, severity, mechanism). Same orchestrator as the daily 03:00 UTC cron, just behind the admin secret."
               purpose={
                 <p>
@@ -825,7 +901,7 @@ function AdminPageContent({ initialTab }: { initialTab: AdminTab }) {
           </TabsContent>
           <TabsContent value="clustering" className="space-y-4">
             <WhatToKnowCard
-              title="Layer A Clustering — Semantic Families"
+              title="Stage 3 · Clustering — Semantic Families"
               summary="Stages 2–3: embeddings + clustering — live stats and on-demand rebuild. Stage 2 generates missing embeddings on demand, then Stage 3 groups them. Topic is not a hard membership gate. Attach-only is safe to re-run."
               purpose={
                 <p>
@@ -978,7 +1054,7 @@ function AdminPageContent({ initialTab }: { initialTab: AdminTab }) {
           </TabsContent>
           <TabsContent value="cluster-quality" className="space-y-4">
             <WhatToKnowCard
-              title="Layer A Quality (Phase 3 baseline)"
+              title="Stage 2 · Embeddings & Quality (Phase 3 baseline + v3 backfill)"
               summary="Read-only baseline of clustering quality. Captures singleton rate, coherent rate, and mixed rate before any Phase 4/6 behavior change."
               purpose="Lock numeric baselines so Phase 6's soft-prior experiment and Phase 11's go-live gate have a measurable success criterion to compare against. No clustering writes."
               pipelineFit="Reads from cluster_members, clusters, mv_cluster_topic_metadata, family_classification_current, family_classification_review_current, and classifications. Does not mutate any of them."
@@ -1433,7 +1509,7 @@ function AdminPageContent({ initialTab }: { initialTab: AdminTab }) {
           </TabsContent>
           <TabsContent value="cluster-labels" className="space-y-4">
             <WhatToKnowCard
-              title="Layer A Labels — Cluster-label Backfill"
+              title="Stage 4c · Labels — Cluster-label Backfill"
               summary="Stage 4 (deterministic label fallback): recompute deterministic cluster labels for clusters where the LLM labeller was weak or unavailable. Display aid only — does not change Stage 3 membership or Stage 4 family classification."
               purpose={
                 <p>
@@ -2027,53 +2103,9 @@ function TraceStage({
   )
 }
 
-function authHeaders(secret: string): HeadersInit {
-  const h: Record<string, string> = { "content-type": "application/json" }
-  if (secret) h["x-admin-secret"] = secret
-  return h
-}
-
-// Map failed admin responses to operator-friendly text. 401 and 503 are
-// the secret-config failure modes that benefit the most from plain words
-// pointing at the header input.
-async function explainAdminFailure(res: Response): Promise<string> {
-  if (res.status === 401) {
-    return "Admin secret required — paste it in the x-admin-secret field above."
-  }
-  if (res.status === 503) {
-    return "ADMIN_SECRET is not configured on the server. Set the env var and redeploy."
-  }
-  if (res.status === 504) {
-    // Vercel's generic 504 for exceeded maxDuration — classify batches
-    // hit this when OpenAI latency + MV refresh blow past the function
-    // cap (300s on Pro). Actionable message beats the raw
-    // FUNCTION_INVOCATION_TIMEOUT.
-    return (
-      "Request timed out at the Vercel function limit. For classify-backfill this usually means the batch " +
-      "was larger than gpt-5-mini can finish in time — reduce the batch limit (try 5), or avoid running while " +
-      "the 03:00 UTC cron tick is active. Try again; nothing was committed."
-    )
-  }
-  let body = ""
-  try {
-    body = (await res.text()).slice(0, 200)
-  } catch {
-    // ignore
-  }
-  return body ? `HTTP ${res.status}: ${body}` : `HTTP ${res.status}`
-}
-
-function makeAdminHttpError(status: number, message: string) {
-  const err = new Error(message) as Error & { status?: number }
-  err.status = status
-  return err
-}
-
-function shouldLogAdminClientError(error: unknown) {
-  const status = (error as { status?: number })?.status
-  // 401/403 are expected until the operator provides x-admin-secret.
-  return status !== 401 && status !== 403
-}
+// authHeaders / explainAdminFailure / makeAdminHttpError /
+// shouldLogAdminClientError moved to components/admin/admin-fetch.ts so
+// extracted panels share one copy.
 
 // ============================================================================
 // Backfill panel

@@ -32,6 +32,15 @@ const SUBREDDITS = [
 
 const RELEVANCE_DEBUG = process.env.RELEVANCE_DEBUG === "1"
 
+// Reddit 403s the generic CodexIssuesTracker UA from datacenter IPs
+// (every subreddit, every cron run since 2026-04-27 per Vercel logs).
+// Use Reddit's documented UA convention (<platform>:<app id>:<version>
+// (by /u/<contact>)) which is the best unauthenticated posture; if
+// Reddit still blocks the egress IP the scraper stays non-fatal and the
+// per-subreddit request_failed log keeps the failure visible.
+const REDDIT_USER_AGENT =
+  "web:codex-issues-visualizer:v1.0 (issue-pattern tracker; +https://github.com/sshodhan/v0-codex-issues-visualizer)"
+
 export async function scrapeReddit(
   source: Source,
   categories: Category[]
@@ -63,7 +72,9 @@ export async function scrapeReddit(
     let responseStatus: number | null = null
 
     try {
-      const response = await fetchWithRetry(requestUrl.toString())
+      const response = await fetchWithRetry(requestUrl.toString(), {
+        headers: { "User-Agent": REDDIT_USER_AGENT },
+      })
       responseStatus = response.status
 
       if (!response.ok) {

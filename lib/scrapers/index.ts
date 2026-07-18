@@ -21,6 +21,7 @@ import {
 } from "@/lib/storage/derivations"
 import { runSemanticClusteringForBatch } from "@/lib/storage/semantic-clusters"
 import { recordProcessingEvent } from "@/lib/storage/processing-events"
+import { logServer } from "@/lib/error-tracking/server-logger"
 import {
   processObservationClassificationQueue,
   synthesizeObservationReportText,
@@ -281,6 +282,62 @@ async function refreshMaterializedViews(supabase: AdminClient): Promise<void> {
   if (error) console.error("[cron] refresh_materialized_views failed:", error)
 }
 
+// Post-scrape pipeline tail shared by runAllScrapers and runScraper:
+// classification queue → semantic clustering → MV refresh. Each phase is
+// individually guarded and the MV refresh runs in `finally`, so a
+// throwing phase can never leave mv_observation_current stale — the
+// pre-fix failure mode was the cron dying before clustering + refresh,
+// which left new observations without cluster membership (is_canonical
+// NULL) and therefore invisible to every dashboard query. Per-phase
+// durations go into one structured event so a future timeout is
+// attributable without replaying the run.
+async function runPostScrapePipeline(
+  supabase: AdminClient,
+  classificationCandidates: ClassificationCandidate[],
+  semanticCandidates: SemanticCandidate[],
+  context: string,
+): Promise<{
+  classificationFailures: Array<{ observationId: string; title: string; reason: string }>
+}> {
+  const durations: Record<string, number> = {}
+  let classificationFailures: Array<{ observationId: string; title: string; reason: string }> = []
+  try {
+    const classificationStartedAt = Date.now()
+    try {
+      const results = await processObservationClassificationQueue(
+        supabase,
+        classificationCandidates,
+      )
+      classificationFailures = results.failures
+    } catch (error) {
+      console.error(`[scrapers] classification queue failed (${context}):`, error)
+    } finally {
+      durations.classification_ms = Date.now() - classificationStartedAt
+    }
+
+    const clusteringStartedAt = Date.now()
+    await runPostLoopSemanticClustering(supabase, semanticCandidates, context)
+    durations.clustering_ms = Date.now() - clusteringStartedAt
+  } finally {
+    const refreshStartedAt = Date.now()
+    await refreshMaterializedViews(supabase)
+    durations.mv_refresh_ms = Date.now() - refreshStartedAt
+    logServer({
+      component: "scrapers",
+      event: "post_scrape_pipeline_completed",
+      level: classificationFailures.length > 0 ? "warn" : "info",
+      data: {
+        context,
+        classification_candidates: classificationCandidates.length,
+        semantic_candidates: semanticCandidates.length,
+        classification_failures: classificationFailures.length,
+        ...durations,
+      },
+    })
+  }
+  return { classificationFailures }
+}
+
 export async function runPostLoopSemanticClustering(
   supabase: AdminClient,
   semanticCandidates: SemanticCandidate[],
@@ -389,26 +446,24 @@ export async function runAllScrapers(): Promise<RunSummary> {
 
   await Promise.all(sourceRuns)
 
-  const classificationResults = await processObservationClassificationQueue(
-    supabase,
-    classificationCandidates,
-  )
-
   // 3.1c Aggregation — semantic clustering must run across a batch of
   // observations; running per-item guarantees singleton fallback when
   // minClusterSize is 2. Fingerprint sub-clustering remains read-time.
-  await runPostLoopSemanticClustering(supabase, semanticCandidates, "runAllScrapers")
+  // The tail (classification → clustering → MV refresh) is phase-guarded
+  // so the dashboard picks up the new scrape even on partial failure.
+  const { classificationFailures } = await runPostScrapePipeline(
+    supabase,
+    classificationCandidates,
+    semanticCandidates,
+    "runAllScrapers",
+  )
 
   errors.push(
-    ...classificationResults.failures.map(
+    ...classificationFailures.map(
       (failure) =>
         `Classification failed for observation ${failure.observationId} (${failure.title}): ${failure.reason}`,
     ),
   )
-
-  // Rebuild materialized views at cron end so the dashboard picks up the new
-  // scrape in one step. See docs/ARCHITECTURE.md v10 §3.1c.
-  await refreshMaterializedViews(supabase)
 
   return { total: totalFound, added: totalAdded, errors, bySource }
 }
@@ -458,18 +513,17 @@ export async function runScraper(slug: string): Promise<RunSummary> {
     }
   }
 
-  const classificationResults = await processObservationClassificationQueue(
+  const { classificationFailures } = await runPostScrapePipeline(
     supabase,
     classificationCandidates,
+    semanticCandidates,
+    `runScraper:${slug}`,
   )
-  await runPostLoopSemanticClustering(supabase, semanticCandidates, `runScraper:${slug}`)
-
-  await refreshMaterializedViews(supabase)
 
   return {
     total: issues.length,
     added,
-    errors: classificationResults.failures.map(
+    errors: classificationFailures.map(
       (failure) =>
         `Classification failed for observation ${failure.observationId} (${failure.title}): ${failure.reason}`,
     ),
