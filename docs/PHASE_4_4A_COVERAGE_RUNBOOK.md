@@ -79,8 +79,12 @@ takes ~30 days (cron caps at 10 obs/run).
 ### Step 1 — open admin classification panel
 
 Navigate to `/admin` in production. Enter the admin secret in the
-page-level input. Locate the **Layer C Backfill** tab (alongside the
-Layer 0 Backfill tab and the Layer A Clustering tab).
+page-level input. Locate the **Stage 4a · Classification** tab
+(formerly "Layer C Backfill"; URL value `?tab=classify-backfill` is
+unchanged). It sits alongside the Stage 1 · Derivations tab (formerly
+"Layer 0 Backfill") and the Stage 3 · Clustering tab (formerly
+"Layer A Clustering"). The Pipeline Health tab's true-up rail can also
+drive this loop batch-by-batch.
 
 ### Step 2 — preview the backlog
 

@@ -529,7 +529,7 @@ where cluster_id = '<uuid>';
 
 ### 4.7 Operator observability for clustering rebuilds
 
-The admin "Layer A Clustering" panel (`/admin`, `app/admin/page.tsx` ClusteringPanel) is the operator surface for diagnosing and tuning the pipeline. It exposes:
+The admin "Stage 3 · Clustering" panel (formerly labeled "Layer A Clustering"; `/admin?tab=clustering`, `app/admin/page.tsx` ClusteringPanel) is the operator surface for diagnosing and tuning the pipeline. It exposes:
 
 - **Live stats**: total observations, total clusters, active memberships, orphans, and (added 2026-04) the active `cluster_key` prefix distribution (`semantic:` vs `title:` share). The prefix distribution is the single most useful at-a-glance diagnostic for "is the embedding pipeline actually being used?". Computed from `cluster_members` (active rows only) inner-joined with `clusters`, so empty clusters left over from prior re-detach cycles don't pollute the percentages.
 - **Cluster quality lens**: aggregated `dominant_error_code_share` and `dominant_stack_frame_share` over multi-member (`cluster_size >= 2`) clusters from `mv_cluster_health_current`. Surfaces avg, perfect-coherence count (≥99%), and low-coherence count (<50%). Caveat in the UI text: dominant share is computed as `top_count / cluster_size`, not `top_count / members_with_codes`, so clusters with many fingerprint-less members score lower than they "deserve".
@@ -598,7 +598,7 @@ If Option A doesn't deliver, the next follow-up is Option B (deterministic featu
 The v1→v2 cutover is operator-driven:
 
 1. Apply `scripts/034_observation_embedding_v2_bump.sql` (registers v2 as `current_effective`).
-2. Open `/admin` → Layer A Clustering, select **Semantic** mode, tick **Re-detach first**, click **Rebuild**. `ensureEmbedding`'s cache lookup filters by `CURRENT_VERSIONS.observation_embedding`, so existing v1 rows no longer match — every observation gets a fresh v2 vector on first read. v1 rows are preserved for replay (unique constraint is per `algorithm_version`).
+2. Open `/admin` → Stage 3 · Clustering (formerly "Layer A Clustering"), select **Semantic** mode, tick **Re-detach first**, click **Rebuild**. `ensureEmbedding`'s cache lookup filters by `CURRENT_VERSIONS.observation_embedding`, so existing v1 rows no longer match — every observation gets a fresh v2 vector on first read. v1 rows are preserved for replay (unique constraint is per `algorithm_version`).
 3. Re-run family-classification drain (Family Classification tab) on the new cluster_ids. New clusters have no `family_classification_current` row until this completes.
 4. Optionally trigger a second rebuild (without re-detach) so v2 embeddings refresh against the now-populated `family_kind` from step 3 — closing the cold-start gap noted above.
 
@@ -702,11 +702,11 @@ Each row reports one prerequisite step with a ✓ / ⚠ / ✗ icon:
 The panel's primary CTA is picked by `pickPrimaryCta(prereq)` in `lib/classification/prerequisites.ts` with deliberate precedence:
 1. `observationsInWindow === 0` → no CTA (upstream fix needed: wait for scrape / check cron).
 2. `!openaiConfigured` → inline warning; no click-through (backfill would 503).
-3. `pendingClassification > 0` → **"Run Layer C Backfill →"** linking to `/admin?tab=classify-backfill`.
-4. `pendingClustering > 0` (and classification caught up) → **"Rebuild Layer A clustering →"** linking to `/admin?tab=clustering`.
+3. `pendingClassification > 0` → **"Run classification backfill →"** linking to `/admin?tab=classify-backfill`.
+4. `pendingClustering > 0` (and classification caught up) → **"Rebuild clustering →"** linking to `/admin?tab=clustering`.
 5. All caught up → no CTA (panel shouldn't render anyway; defensive).
 
-When primary is the Layer C Backfill CTA and clustering is also behind, a secondary "Rebuild Layer A clustering" button renders alongside to save the reviewer a round-trip. Prereq fetch failures (server-side log via `logServerError` component `api-classifications-stats`) degrade to a minimal fallback panel — no 500, no blank card.
+When primary is the classification-backfill CTA and clustering is also behind, a secondary "Rebuild clustering" button renders alongside to save the reviewer a round-trip. Prereq fetch failures (server-side log via `logServerError` component `api-classifications-stats`) degrade to a minimal fallback panel — no 500, no blank card.
 
 - The semantic-cluster chip strip reads from `/api/clusters` (sourced from `mv_observation_current`), not from the classification queue. This decouples the cluster surface from the classification pipeline — clusters are visible the moment an observation is ingested with a `cluster_id`, without waiting for classify-backfill to populate matching classification records. When a chip is selected but the triage table is empty (either pre-classification or compound-filter pruned it), a **cluster-member preview panel** renders below the chip strip showing the cluster's top-impact observations with source links, so reviewers can see what's actually in the cluster instead of staring at an empty table.
 - Cluster labels render as **"Unlabelled cluster"** when `cluster_label` is null. Raw `cluster_key` values (`semantic:<digest>` or `title:<md5>`) are implementation detail and surface only through a `title=` attribute tooltip — never as user-facing copy.

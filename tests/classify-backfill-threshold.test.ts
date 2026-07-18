@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 
 import {
   MIN_IMPACT_SCORE,
+  applyImpactThreshold,
   clampMinImpact,
 } from "../lib/classification/run-backfill-constants.ts"
 
@@ -60,4 +61,54 @@ test("clampMinImpact preserves exact integer and one-decimal values", () => {
   assert.equal(clampMinImpact(10), 10)
   assert.equal(clampMinImpact(4.8), 4.8)
   assert.equal(clampMinImpact(MIN_IMPACT_SCORE), MIN_IMPACT_SCORE)
+})
+
+// ---------------------------------------------------------------------------
+// applyImpactThreshold — the NULL-semantics pin flagged as a follow-up in
+// PR #203. Postgres evaluates `NULL >= 0` to NULL (falsy in WHERE), so a
+// `.gte("impact_score", 0)` filter silently excludes every row whose
+// impact score hasn't been computed. The contract: threshold = 0 means
+// "no filter at all" (NULL-impact rows INCLUDED); threshold > 0 means a
+// strict `.gte` (NULL-impact rows excluded, matching the cron's intent).
+// Both the backfill candidate query and /api/classifications/stats'
+// highImpactPending count go through this helper — this test is what
+// keeps them from drifting apart again.
+// ---------------------------------------------------------------------------
+
+interface RecordedGte {
+  column: string
+  value: number
+}
+
+function makeRecordingQuery() {
+  const calls: RecordedGte[] = []
+  const query = {
+    gte(column: string, value: number) {
+      calls.push({ column, value })
+      return query
+    },
+  }
+  return { query, calls }
+}
+
+test("applyImpactThreshold with threshold = 0 applies NO filter (NULL-impact rows included)", () => {
+  const { query, calls } = makeRecordingQuery()
+  const result = applyImpactThreshold(query, 0)
+  assert.equal(result, query)
+  assert.deepEqual(calls, [])
+})
+
+test("applyImpactThreshold with threshold > 0 applies a strict gte on impact_score", () => {
+  const { query, calls } = makeRecordingQuery()
+  applyImpactThreshold(query, MIN_IMPACT_SCORE)
+  assert.deepEqual(calls, [{ column: "impact_score", value: MIN_IMPACT_SCORE }])
+})
+
+test("applyImpactThreshold treats negative thresholds like 0 (no filter)", () => {
+  // clampMinImpact prevents negatives from reaching here in practice,
+  // but the helper itself must not emit `.gte("impact_score", -1)` —
+  // that would still exclude NULL-impact rows while claiming permissiveness.
+  const { query, calls } = makeRecordingQuery()
+  applyImpactThreshold(query, -1)
+  assert.deepEqual(calls, [])
 })

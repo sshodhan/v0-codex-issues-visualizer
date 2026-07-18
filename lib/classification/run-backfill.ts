@@ -10,42 +10,17 @@ import {
 import {
   BACKFILL_SELECT_CLAUSE,
   MIN_IMPACT_SCORE,
+  applyImpactThreshold,
   clampMinImpact,
 } from "@/lib/classification/run-backfill-constants"
 import { logServer, logServerError } from "@/lib/error-tracking/server-logger"
 
 // Re-exported so admin/cron routes can read the threshold off the
 // orchestrator without importing the constants module directly.
-export { MIN_IMPACT_SCORE, clampMinImpact }
-
-/**
- * Apply the impact-score threshold filter to a PostgREST query builder,
- * with NULL-aware semantics:
- *
- *   threshold > 0  → `.gte("impact_score", threshold)` (strict gating;
- *                    NULL impact_score rows are EXCLUDED, matching the
- *                    daily cron's "skip low-priority obs" intent)
- *   threshold = 0  → no filter at all (process EVERYTHING, including
- *                    rows where impact_score IS NULL)
- *
- * The NULL handling is what was missing before this helper existed.
- * Postgres semantics: `NULL >= 0` evaluates to NULL, which is FALSY in
- * a WHERE clause — so a naive `.gte("impact_score", 0)` would silently
- * exclude every row that hasn't had an impact_score computed yet
- * (~92% of unclassified obs in the 2026-05 corpus snapshot, per the
- * Phase 4 4a-coverage-push diagnostic).
- *
- * The operator-facing meaning of "threshold = 0" must be "process all
- * candidates" — not "process candidates whose impact happens to be
- * non-null and >= 0". This helper enforces that.
- */
-export function applyImpactThreshold<T>(query: T, threshold: number): T {
-  if (threshold > 0) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return (query as any).gte("impact_score", threshold) as T
-  }
-  return query
-}
+// applyImpactThreshold moved to run-backfill-constants.ts (dep-free) so
+// tests/classify-backfill-threshold.test.ts can pin its NULL semantics;
+// re-exported here for the same reason as the constants.
+export { MIN_IMPACT_SCORE, applyImpactThreshold, clampMinImpact }
 
 // Shared orchestrator for the classify-backfill flow. Two callers:
 //   - /api/cron/classify-backfill (daily Vercel cron, CRON_SECRET gate)
