@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server"
 import { runAllScrapers } from "@/lib/scrapers"
 
-export const maxDuration = 60 // Allow up to 60 seconds for scraping
+// 300s to match /api/cron/scrape — the run includes classification,
+// clustering, and the MV refresh, which together exceed 60s.
+export const maxDuration = 300
 
 export async function POST() {
   try {

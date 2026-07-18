@@ -39,7 +39,7 @@ export { MIN_IMPACT_SCORE, clampMinImpact }
  * candidates" — not "process candidates whose impact happens to be
  * non-null and >= 0". This helper enforces that.
  */
-function applyImpactThreshold<T>(query: T, threshold: number): T {
+export function applyImpactThreshold<T>(query: T, threshold: number): T {
   if (threshold > 0) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     return (query as any).gte("impact_score", threshold) as T

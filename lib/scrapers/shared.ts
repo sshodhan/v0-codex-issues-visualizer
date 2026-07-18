@@ -872,13 +872,18 @@ export function calculateImpactScore(
   sentiment: string,
   sourceSlug?: string
 ): number {
-  const engagementScore = Math.min(
-    Math.log10((upvotes || 1) + (comments || 1) * 2) * 2,
-    8
-  )
+  // Downvoted posts (StackOverflow allows negative scores) must not
+  // push the log argument to <= 0: log10 of a non-positive number is
+  // NaN, which JSON-serializes to null and violates impact_scores'
+  // NOT NULL CHECK (score between 1 and 10). Clamp the engagement sum
+  // to >= 1 (log10(1) = 0 → minimal engagement) and the final score
+  // into the DB's [1, 10] range.
+  const engagement = Math.max(1, (upvotes || 0) + (comments || 0) * 2)
+  const engagementScore = Math.min(Math.log10(engagement) * 2, 8)
   const sentimentBoost = sentiment === "negative" ? 1.5 : 1
   const authority = sourceSlug ? SOURCE_AUTHORITY[sourceSlug] ?? 1.0 : 1.0
-  return Math.min(Math.round(engagementScore * sentimentBoost * authority), 10)
+  const score = Math.round(engagementScore * sentimentBoost * authority)
+  return Math.min(Math.max(score, 1), 10)
 }
 
 const DEFAULT_HEADERS: HeadersInit = {

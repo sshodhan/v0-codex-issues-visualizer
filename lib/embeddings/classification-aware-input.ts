@@ -3,23 +3,17 @@
  * user-feedback corpus signal hierarchy (see "Corpus characteristics"
  * in docs/CLASSIFICATION_EVOLUTION_PLAN.md).
  *
- * ⚠️  NOT WIRED INTO PRODUCTION YET
- *
- * Production cluster rebuild calls `buildEmbeddingInputText` from
- * `lib/storage/semantic-cluster-core.ts` (the v2 builder), via
- * `ensureEmbedding` and `recomputeObservationEmbedding` in
- * `lib/storage/semantic-clusters.ts`. As of PR #194 merge, no production
- * code path imports this file. The complete list of importers is:
+ * LIVE IN PRODUCTION since Phase 4 PR2 (#199): `recomputeObservationEmbedding`
+ * in `lib/storage/semantic-clusters.ts` dispatches to this helper (via
+ * `lib/embeddings/v3-input-from-observation.ts`) whenever
+ * `CURRENT_VERSIONS.observation_embedding === "v3"` — which is the
+ * current production state (scripts/035 bump). Importers:
+ *   - lib/embeddings/v3-input-from-observation.ts (production runtime)
  *   - lib/embeddings/signal-coverage.ts (Phase 2 admin metric — read-only)
  *   - tests/classification-aware-input.test.ts
- *
- * Phase 4 PR2 will add a dispatch layer in `recomputeObservationEmbedding`
- * that calls this helper when `CURRENT_VERSIONS.observation_embedding`
- * is bumped to "v3". Until that PR lands, `git grep` for imports of this
- * module should return only the two files above. If you find a third
- * importer in `lib/storage/` or `app/api/`, the safety invariant of
- * PR #194 has been violated — please revert before any v3 rows can be
- * generated.
+ * (The pre-PR2 "NOT WIRED" invariant that this header used to assert is
+ * obsolete; changing the output format now requires a v4 bump — see
+ * V3_ALGORITHM_SIGNATURE below.)
  */
 export type ConfidenceBucket = "high" | "medium" | "low" | "unknown"
 
